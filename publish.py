@@ -197,17 +197,18 @@ def publish_youtube_short(video_path: Path, title: str, description: str, privac
 
 # ---------- Main ----------
 def main():
-    date_str = sys.argv[1] if len(sys.argv) > 1 else datetime.now(IST).strftime("%Y-%m-%d")
-    post_dir = Path("posts") / date_str
+    date_str = datetime.now(IST).strftime("%Y-%m-%d")
+    post_dir = Path("post")
     if not post_dir.exists():
-        print(f"No post folder found for {post_dir}. Nothing to publish.")
+        print(f"No post folder found at {post_dir}. Nothing to publish.")
         return
 
     slides = sorted(
         [Path(p) for p in glob.glob(str(post_dir / "*.png")) + glob.glob(str(post_dir / "*.jpg"))]
     )
     if not slides:
-        raise FileNotFoundError(f"No slide images (.png/.jpg) found in {post_dir}")
+        print(f"No slide images (.png/.jpg) found in {post_dir}. Nothing to publish.")
+        return
 
     caption = (post_dir / "caption.txt").read_text(encoding="utf-8").strip() if (post_dir / "caption.txt").exists() else ""
     title = (post_dir / "title.txt").read_text(encoding="utf-8").strip() if (post_dir / "title.txt").exists() else f"Sacred Wisdom | {date_str}"
@@ -236,5 +237,7 @@ def main():
         build_short_mp4(post_dir, slides, out_mp4)
     publish_youtube_short(out_mp4, title, caption)
     print(f"[DONE] Published {date_str} to Instagram & YouTube.")
+
+
 if __name__ == "__main__":
     main()
