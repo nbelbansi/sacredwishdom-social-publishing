@@ -48,13 +48,10 @@ jobs:
       - name: Run publish.py
         if: steps.check_post.outputs.has_files == 'true'
         env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
@@ -63,7 +60,7 @@ jobs:
       - name: Clear post folder after publish
         if: steps.check_post.outputs.has_files == 'true'
         run: |
-          rm -f post/*.png post/*.jpg post/*.mp4 post/*.mp3 post/caption.txt post/title.txt
+          rm -f post/*.png post/*.jpg post/*.jpeg post/*.mp4 post/*.mp3 post/caption.txt post/title.txt
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A post/
