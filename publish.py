@@ -1,76 +1,33 @@
 import os
-import sys
 import time
 import glob
 import subprocess
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
-import boto3
 import requests
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-# ---------- Config ----------
 GRAPH_VERSION = "v27.0"
 IG_USER_ID = os.environ["IG_USER_ID"]
 IG_ACCESS_TOKEN = os.environ["IG_ACCESS_TOKEN"]
-
-R2_ENDPOINT = os.environ["R2_ENDPOINT"]
-R2_ACCESS_KEY_ID = os.environ["R2_ACCESS_KEY_ID"]
-R2_SECRET_ACCESS_KEY = os.environ["R2_SECRET_ACCESS_KEY"]
-R2_BUCKET = os.environ["R2_BUCKET"]
-R2_PUBLIC_BASE_URL = os.environ["R2_PUBLIC_BASE_URL"].rstrip("/")
 
 YT_CLIENT_ID = os.environ["YT_CLIENT_ID"]
 YT_CLIENT_SECRET = os.environ["YT_CLIENT_SECRET"]
 YT_REFRESH_TOKEN = os.environ["YT_REFRESH_TOKEN"]
 
-R2_PREFIX = "sacredwishdom"
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
-# ---------- R2 Helpers ----------
-def get_r2_client():
-    return boto3.client(
-        "s3",
-        endpoint_url=R2_ENDPOINT,
-        aws_access_key_id=R2_ACCESS_KEY_ID,
-        aws_secret_access_key=R2_SECRET_ACCESS_KEY,
-        region_name="auto",
-    )
-
-
-def upload_to_r2(s3, local_path: Path, key: str, content_type: str) -> str:
-    s3.upload_file(
-        str(local_path),
-        R2_BUCKET,
-        key,
-        ExtraArgs={"ContentType": content_type},
-    )
-    return f"{R2_PUBLIC_BASE_URL}/{key}"
-
-
-def delete_from_r2(s3, keys: list[str]):
-    for key in keys:
-        try:
-            s3.delete_object(Bucket=R2_BUCKET, Key=key)
-            print(f"[R2] Deleted {key}")
-        except Exception as e:
-            print(f"[R2] Warning deleting {key}: {e}")
-
-
-# ---------- FFmpeg Video Builder ----------
 def build_short_mp4(post_dir: Path, slides: list[Path], out_mp4: Path, sec_per_slide: int = 4):
-    """Stitches slide PNGs (1080x1920) into a YouTube Short MP4."""
     list_file = post_dir / "slides.txt"
     with open(list_file, "w", encoding="utf-8") as f:
         for s in slides:
             f.write(f"file '{s.resolve()}'\n")
             f.write(f"duration {sec_per_slide}\n")
-        # FFmpeg concat demuxer requires repeating the last frame
         f.write(f"file '{slides[-1].resolve()}'\n")
 
     audio_file = post_dir / "audio.mp3"
@@ -93,12 +50,10 @@ def build_short_mp4(post_dir: Path, slides: list[Path], out_mp4: Path, sec_per_s
         "-movflags", "+faststart",
         str(out_mp4),
     ]
-    print(f"[FFmpeg] Building {out_mp4.name} ...")
     subprocess.run(cmd, check=True)
     list_file.unlink(missing_ok=True)
 
 
-# ---------- Instagram Publishing ----------
 def _wait_for_container(base: str, creation_id: str, timeout_sec: int = 120):
     deadline = time.time() + timeout_sec
     while time.time() < deadline:
@@ -119,8 +74,6 @@ def _wait_for_container(base: str, creation_id: str, timeout_sec: int = 120):
 
 def publish_ig_carousel(image_urls: list[str], caption: str):
     base = f"https://graph.facebook.com/{GRAPH_VERSION}/{IG_USER_ID}"
-
-    # 1. Create child containers
     child_ids = []
     for url in image_urls:
         r = requests.post(
@@ -137,7 +90,6 @@ def publish_ig_carousel(image_urls: list[str], caption: str):
         _wait_for_container(base, cid)
         child_ids.append(cid)
 
-    # 2. Create carousel parent container
     r = requests.post(
         f"{base}/media",
         data={
@@ -152,7 +104,6 @@ def publish_ig_carousel(image_urls: list[str], caption: str):
     parent_id = r.json()["id"]
     _wait_for_container(base, parent_id)
 
-    # 3. Publish
     r = requests.post(
         f"{base}/media_publish",
         data={"creation_id": parent_id, "access_token": IG_ACCESS_TOKEN},
@@ -162,7 +113,6 @@ def publish_ig_carousel(image_urls: list[str], caption: str):
     print(f"[IG] Published carousel: {r.json()}")
 
 
-# ---------- YouTube Publishing ----------
 def publish_youtube_short(video_path: Path, title: str, description: str, privacy: str = "public"):
     creds = Credentials(
         token=None,
@@ -180,7 +130,7 @@ def publish_youtube_short(video_path: Path, title: str, description: str, privac
             "title": title[:100],
             "description": description,
             "tags": ["BhagavadGita", "SacredWisdom", "Spirituality", "Shorts"],
-            "categoryId": "22",  # People & Blogs
+            "categoryId": "22",
         },
         "status": {
             "privacyStatus": privacy,
@@ -195,7 +145,6 @@ def publish_youtube_short(video_path: Path, title: str, description: str, privac
     print(f"[YT] Uploaded video ID: {resp.get('id')}")
 
 
-# ---------- Main ----------
 def main():
     date_str = datetime.now(IST).strftime("%Y-%m-%d")
     post_dir = Path("post")
@@ -213,25 +162,15 @@ def main():
     caption = (post_dir / "caption.txt").read_text(encoding="utf-8").strip() if (post_dir / "caption.txt").exists() else ""
     title = (post_dir / "title.txt").read_text(encoding="utf-8").strip() if (post_dir / "title.txt").exists() else f"Sacred Wisdom | {date_str}"
 
-    # 1. Upload slides to R2 and publish IG Carousel
-    s3 = get_r2_client()
-    uploaded_keys = []
-    image_urls = []
-    try:
-        for slide in slides:
-            ctype = "image/png" if slide.suffix.lower() == ".png" else "image/jpeg"
-            key = f"{R2_PREFIX}/{date_str}/{slide.name}"
-            url = upload_to_r2(s3, slide, key, ctype)
-            uploaded_keys.append(key)
-            image_urls.append(url)
-            print(f"[R2] Uploaded {key}")
+    repo = os.environ["GITHUB_REPOSITORY"]
+    sha = os.environ["GITHUB_SHA"]
+    image_urls = [
+        f"https://raw.githubusercontent.com/{repo}/{sha}/post/{slide.name}"
+        for slide in slides
+    ]
 
-        publish_ig_carousel(image_urls, caption)
-    finally:
-        # Clean up temporary assets in R2
-        delete_from_r2(s3, uploaded_keys)
+    publish_ig_carousel(image_urls, caption)
 
-    # 2. Build Short MP4 and upload to YouTube
     out_mp4 = post_dir / "short.mp4"
     if not out_mp4.exists():
         build_short_mp4(post_dir, slides, out_mp4)
