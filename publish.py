@@ -198,7 +198,7 @@ def publish_youtube_short(video_path: Path, title: str, description: str, privac
 # ---------- Main ----------
 def main():
     date_str = datetime.now(IST).strftime("%Y-%m-%d")
-    post_dir = Path("posts")
+    post_dir = Path("post")
     if not post_dir.exists():
         print(f"No post folder found at {post_dir}. Nothing to publish.")
         return
