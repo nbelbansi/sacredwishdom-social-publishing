@@ -1,0 +1,70 @@
+name: Publish Sacred Wisdom Post
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "post/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check if post folder has images
+        id: check_post
+        run: |
+          if ls post/*.png post/*.jpg 1> /dev/null 2>&1; then
+            echo "has_files=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_files=false" >> "$GITHUB_OUTPUT"
+            echo "No images found in post/. Skipping publish."
+          fi
+
+      - name: Set up Python
+        if: steps.check_post.outputs.has_files == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        if: steps.check_post.outputs.has_files == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install Python dependencies
+        if: steps.check_post.outputs.has_files == 'true'
+        run: pip install -r requirements.txt
+
+      - name: Run publish.py
+        if: steps.check_post.outputs.has_files == 'true'
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: python publish.py
+
+      - name: Clear post folder after publish
+        if: steps.check_post.outputs.has_files == 'true'
+        run: |
+          rm -f post/*.png post/*.jpg post/*.mp4 post/*.mp3 post/caption.txt post/title.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A post/
+          git diff --cached --quiet || (git commit -m "Clean up published post [skip ci]" && git push)
